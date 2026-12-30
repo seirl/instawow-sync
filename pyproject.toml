@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "instawow-sync"
+version = "0.1.0"
+description = "Declarative add-on synchronisation plugin for instawow"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "click",
+    "instawow",
+]
+
+[project.entry-points."instawow.plugins"]
+instawow_sync = "instawow_sync"
+
+[tool.setuptools]
+py-modules = ["instawow_sync"]
