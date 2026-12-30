@@ -970,9 +970,9 @@ async def _run_sync(
     'profiles/<profile>/addons[.local].toml under the instawow_sync plugin config directory.',
 )
 @click.option(
-    '--prune',
-    is_flag=True,
-    default=False,
+    '--prune/--no-prune',
+    default=True,
+    show_default=True,
     help='Remove installed add-ons (and unlink symlinks) not in the manifest.',
 )
 @click.option(

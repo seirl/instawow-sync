@@ -65,7 +65,7 @@ addons = [
 "curse:some-broken-addon" = false                 # temporarily disable without touching Nix
 ```
 
-Running `instawow plugins sync --prune` swaps `curse:my-addon` for the local symlink in one pass; deleting that single line from `[overrides]` restores `curse:my-addon` cleanly. You can also pass `-f` multiple times (`instawow plugins sync -f base.toml -f dev.toml`).
+Running `instawow plugins sync` swaps `curse:my-addon` for the local symlink in one pass; deleting that single line from `[overrides]` restores `curse:my-addon` cleanly. You can also pass `-f` multiple times (`instawow plugins sync -f base.toml -f dev.toml`).
 
 ## Bootstrapping from an existing installation
 
@@ -80,21 +80,21 @@ instawow plugins sync --export --exclude-deps > ~/.config/instawow/plugins/insta
 ## Usage
 
 ```bash
-# Install missing add-ons, update installed add-ons, reconcile strategy changes,
-# create symlinks, and warn about undeclared add-ons or untracked folders:
+# Synchronise installed add-ons and symlinks with the manifest (installs missing,
+# updates installed, reconciles strategies, prunes undeclared add-ons/symlinks
+# while keeping transitive dependencies, and warns on untracked folders):
 instawow plugins sync
 
-# Also remove undeclared add-ons and unlink stale symlinks
-# (keeps transitive dependencies, sweeps dropped dependency chains in one run):
-instawow plugins sync --prune
+# Keep undeclared add-ons and symlinks (warn instead of removing):
+instawow plugins sync --no-prune
 
 # Also move untracked add-on folders in Interface/AddOns to instawow's trash:
-instawow plugins sync --prune --prune-untracked
+instawow plugins sync --prune-untracked
 
 # Preview changes without modifying add-ons or the database:
-instawow plugins sync --dry-run --prune --prune-untracked
+instawow plugins sync --dry-run --prune-untracked
 
-# Only install missing add-ons and apply strategy changes (skip routine updates):
+# Only install/prune and apply strategy changes (skip routine updates):
 instawow plugins sync --no-update
 
 # Layer explicit manifest files or replace unreconciled folders:
