@@ -24,15 +24,14 @@ from instawow.wow_installations import Flavour
 _SUCCESS_SYMBOL = click.style('✓', fg='green')
 _FAILURE_SYMBOL = click.style('✗', fg='red')
 _WARNING_SYMBOL = click.style('!', fg='blue')
-_VALID_TOP_LEVEL_KEYS = frozenset({'addons', 'overrides', 'flavours', 'profiles'})
-_VALID_SECTION_KEYS = frozenset({'addons', 'overrides'})
+_VALID_MANIFEST_KEYS = frozenset({'addons', 'overrides'})
 _VALID_ENTRY_TABLE_KEYS = frozenset({'symlink'})
 
 type OverrideTarget = bool | Defn | Path
 
 
 @dataclass(frozen=True)
-class _SectionSpec:
+class _ManifestSpec:
     addons: list[str]
     symlinks: list[str]
     overrides: dict[str, object]
@@ -144,26 +143,32 @@ def _parse_addon_list(value: object, *, label: str) -> tuple[list[str], list[str
     return addons, symlinks
 
 
-def _validate_section_table(value: object, *, label: str) -> _SectionSpec:
-    if not isinstance(value, dict):
-        raise click.ClickException(f'{label} must be a table')
-    unknown = value.keys() - _VALID_SECTION_KEYS
+def _load_manifest_file(path: Path) -> _ManifestSpec:
+    if not path.is_file():
+        raise click.ClickException(f'Manifest file not found: {path}')
+
+    try:
+        data = tomllib.loads(path.read_text(encoding='utf-8'))
+    except tomllib.TOMLDecodeError as exc:
+        raise click.ClickException(f'Invalid TOML in {path}: {exc}') from None
+
+    unknown = data.keys() - _VALID_MANIFEST_KEYS
     if unknown:
         raise click.ClickException(
-            f'Unknown key(s) in {label}: {", ".join(sorted(unknown))}'
+            f'Unknown key(s) in {path}: {", ".join(sorted(unknown))}'
         )
     addons, symlinks = (
-        _parse_addon_list(value['addons'], label=f'{label}.addons')
-        if 'addons' in value
+        _parse_addon_list(data['addons'], label=f'{path}.addons')
+        if 'addons' in data
         else ([], [])
     )
     overrides: dict[str, object] = {}
-    if 'overrides' in value:
-        raw_overrides = value['overrides']
+    if 'overrides' in data:
+        raw_overrides = data['overrides']
         if not isinstance(raw_overrides, dict):
-            raise click.ClickException(f'{label}.overrides must be a table')
+            raise click.ClickException(f'{path}.overrides must be a table')
         overrides = raw_overrides
-    return _SectionSpec(addons=addons, symlinks=symlinks, overrides=overrides)
+    return _ManifestSpec(addons=addons, symlinks=symlinks, overrides=overrides)
 
 
 def resolve_default_manifest_paths(
@@ -172,8 +177,6 @@ def resolve_default_manifest_paths(
 ) -> list[Path]:
     profile_dir = plugin_config_dir / 'profiles' / profile
     candidates = [
-        plugin_config_dir / 'addons.toml',
-        plugin_config_dir / 'addons.local.toml',
         profile_dir / 'addons.toml',
         profile_dir / 'addons.local.toml',
     ]
@@ -241,144 +244,66 @@ def _parse_override_value(
     )
 
 
-def _load_file_sections(
-    path: Path,
-    *,
-    flavour: Flavour | None,
-    profile: str | None,
-) -> list[tuple[str, _SectionSpec]]:
-    if not path.is_file():
-        raise click.ClickException(f'Manifest file not found: {path}')
-
-    try:
-        data = tomllib.loads(path.read_text(encoding='utf-8'))
-    except tomllib.TOMLDecodeError as exc:
-        raise click.ClickException(f'Invalid TOML in {path}: {exc}') from None
-
-    unknown_top = data.keys() - _VALID_TOP_LEVEL_KEYS
-    if unknown_top:
-        raise click.ClickException(
-            f'Unknown top-level key(s) in {path}: {", ".join(sorted(unknown_top))}'
-        )
-
-    sections: list[tuple[str, _SectionSpec]] = []
-    if data.keys() & _VALID_SECTION_KEYS:
-        sections.append(
-            (
-                str(path),
-                _validate_section_table(
-                    {k: data[k] for k in data.keys() & _VALID_SECTION_KEYS},
-                    label=str(path),
-                ),
-            )
-        )
-
-    if 'flavours' in data:
-        flavours_table = data['flavours']
-        if not isinstance(flavours_table, dict):
-            raise click.ClickException(f'{path}: "flavours" must be a table')
-        seen_flavours: dict[Flavour, str] = {}
-        flavour_sections: dict[Flavour, tuple[str, _SectionSpec]] = {}
-        for raw_flavour, section in flavours_table.items():
-            try:
-                parsed_flavour = Flavour(raw_flavour)
-            except ValueError:
-                valid = ', '.join(sorted({*(str(f) for f in Flavour), 'retail'}))
-                raise click.ClickException(
-                    f'Unknown flavour {raw_flavour!r} in {path} (valid: {valid})'
-                ) from None
-            if parsed_flavour in seen_flavours:
-                raise click.ClickException(
-                    f'Duplicate flavour section in {path}: '
-                    f'{seen_flavours[parsed_flavour]!r} and {raw_flavour!r} '
-                    f'both map to {str(parsed_flavour)!r}'
-                )
-            seen_flavours[parsed_flavour] = raw_flavour
-            label = f'{path}: flavours.{raw_flavour}'
-            flavour_sections[parsed_flavour] = (
-                label,
-                _validate_section_table(section, label=label),
-            )
-        if flavour is not None and flavour in flavour_sections:
-            sections.append(flavour_sections[flavour])
-
-    if 'profiles' in data:
-        profiles_table = data['profiles']
-        if not isinstance(profiles_table, dict):
-            raise click.ClickException(f'{path}: "profiles" must be a table')
-        profile_sections = {
-            name: (
-                f'{path}: profiles.{name}',
-                _validate_section_table(section, label=f'{path}: profiles.{name}'),
-            )
-            for name, section in profiles_table.items()
-        }
-        if profile is not None and profile in profile_sections:
-            sections.append(profile_sections[profile])
-
-    return sections
-
-
 def load_manifests(
     paths: Iterable[Path],
     *,
     known_sources: Collection[str],
-    flavour: Flavour | None = None,
-    profile: str | None = None,
 ) -> ResolvedManifest:
-    """Load and merge manifest layers, then apply merged [overrides] in one pass."""
+    """Load and merge per-profile manifest files, then apply merged [overrides] in one pass."""
     defns_by_alias: dict[tuple[str, str], Defn] = {}
     symlinks_by_path: dict[Path, None] = {}
     merged_overrides: dict[tuple[str, str], tuple[str, OverrideTarget]] = {}
 
     for path in paths:
+        label = str(path)
         base_dir = path.parent
-        for label, section in _load_file_sections(path, flavour=flavour, profile=profile):
-            section_defns: dict[tuple[str, str], Defn] = {}
-            for raw_uri in section.addons:
-                defn = _parse_uri(raw_uri, known_sources=known_sources)
-                key = (defn.source, defn.alias.lower())
-                existing = section_defns.get(key)
-                if existing is not None and dict(existing.strategies) != dict(defn.strategies):
-                    raise click.ClickException(
-                        f'{label}: conflicting duplicate add-on {defn.as_uri()} in the same section'
-                    )
-                section_defns[key] = defn
+        spec = _load_manifest_file(path)
 
-            section_overrides: dict[tuple[str, str], tuple[str, OverrideTarget]] = {}
-            for raw_key, raw_val in section.overrides.items():
-                key_defn = _parse_uri(
-                    raw_key,
-                    known_sources=known_sources,
-                    allow_strategies=False,
+        file_defns: dict[tuple[str, str], Defn] = {}
+        for raw_uri in spec.addons:
+            defn = _parse_uri(raw_uri, known_sources=known_sources)
+            key = (defn.source, defn.alias.lower())
+            existing = file_defns.get(key)
+            if existing is not None and dict(existing.strategies) != dict(defn.strategies):
+                raise click.ClickException(
+                    f'{label}: conflicting duplicate add-on {defn.as_uri()} in the same file'
                 )
-                key = (key_defn.source, key_defn.alias.lower())
-                if key in section_overrides:
-                    raise click.ClickException(
-                        f'{label}.overrides: duplicate override key {raw_key!r}'
-                    )
-                if key in section_defns:
-                    raise click.ClickException(
-                        f'{label}: add-on {raw_key!r} cannot be in both "addons" and "overrides" '
-                        f'of the same section'
-                    )
-                target = _parse_override_value(
-                    raw_val,
-                    known_sources=known_sources,
-                    base_dir=base_dir,
-                    label=f'{label}.overrides[{raw_key!r}]',
-                )
-                section_overrides[key] = (raw_key, target)
+            file_defns[key] = defn
 
-            for key, defn in section_defns.items():
-                defns_by_alias.pop(key, None)
-                defns_by_alias[key] = defn
-            for raw_link in section.symlinks:
-                link_path = _resolve_symlink_path(raw_link, base_dir)
-                symlinks_by_path.pop(link_path, None)
-                symlinks_by_path[link_path] = None
-            for key, override_entry in section_overrides.items():
-                merged_overrides[key] = override_entry
+        file_overrides: dict[tuple[str, str], tuple[str, OverrideTarget]] = {}
+        for raw_key, raw_val in spec.overrides.items():
+            key_defn = _parse_uri(
+                raw_key,
+                known_sources=known_sources,
+                allow_strategies=False,
+            )
+            key = (key_defn.source, key_defn.alias.lower())
+            if key in file_overrides:
+                raise click.ClickException(
+                    f'{label}.overrides: duplicate override key {raw_key!r}'
+                )
+            if key in file_defns:
+                raise click.ClickException(
+                    f'{label}: add-on {raw_key!r} cannot be in both "addons" and "overrides" '
+                    f'of the same file'
+                )
+            target = _parse_override_value(
+                raw_val,
+                known_sources=known_sources,
+                base_dir=base_dir,
+                label=f'{label}.overrides[{raw_key!r}]',
+            )
+            file_overrides[key] = (raw_key, target)
+
+        for key, defn in file_defns.items():
+            defns_by_alias.pop(key, None)
+            defns_by_alias[key] = defn
+        for raw_link in spec.symlinks:
+            link_path = _resolve_symlink_path(raw_link, base_dir)
+            symlinks_by_path.pop(link_path, None)
+            symlinks_by_path[link_path] = None
+        for key, override_entry in file_overrides.items():
+            merged_overrides[key] = override_entry
 
     warnings: list[str] = []
     for key, (raw_key, target) in merged_overrides.items():
@@ -966,8 +891,8 @@ async def _run_sync(
     type=click.Path(path_type=Path),
     multiple=True,
     help='Path to a TOML add-on manifest (repeatable; later files override earlier ones). '
-    'Defaults to merging existing addons[.local].toml and '
-    'profiles/<profile>/addons[.local].toml under the instawow_sync plugin config directory.',
+    'Defaults to merging existing profiles/<profile>/addons.toml and '
+    'profiles/<profile>/addons.local.toml under the instawow_sync plugin config directory.',
 )
 @click.option(
     '--prune/--no-prune',
@@ -1044,8 +969,6 @@ def sync(
     manifest = load_manifests(
         paths,
         known_sources=ctx.config.resolvers(),
-        flavour=flavour,
-        profile=config.profile,
     )
     desired_symlinks = discover_symlink_folders(manifest.symlinks, flavour=flavour)
 

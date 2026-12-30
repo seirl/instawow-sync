@@ -156,8 +156,6 @@ class TestManifestLoadingAndOverrides(unittest.TestCase):
                         '  "curse:broken-addon",',
                         '  "curse:raiderio",',
                         ']',
-                        '[flavours.vanilla_classic.overrides]',
-                        '"curse:raiderio" = false',
                     ]
                 )
                 + '\n',
@@ -178,55 +176,31 @@ class TestManifestLoadingAndOverrides(unittest.TestCase):
                 encoding='utf-8',
             )
 
-            m_retail = load_manifests(
-                [base, local],
-                known_sources=SOURCES,
-                flavour=Flavour.Mainline,
-                profile='__default__',
-            )
+            m = load_manifests([base, local], known_sources=SOURCES)
             self.assertEqual(
-                [d.as_uri() for d in m_retail.defns],
+                [d.as_uri() for d in m.defns],
                 ['curse:raiderio', 'curse:experiment', 'github:Tercioo/Details'],
             )
-            self.assertEqual(m_retail.symlinks, [(root / 'DevMyAddon').resolve(strict=False)])
-            self.assertEqual(len(m_retail.warnings), 1)
-            self.assertIn('curse:typo-addon', m_retail.warnings[0])
-
-            # Vanilla classic: raiderio disabled by flavour override
-            m_classic = load_manifests(
-                [base, local],
-                known_sources=SOURCES,
-                flavour=Flavour.VanillaClassic,
-                profile='__default__',
-            )
-            self.assertEqual(
-                [d.as_uri() for d in m_classic.defns],
-                ['curse:experiment', 'github:Tercioo/Details'],
-            )
+            self.assertEqual(m.symlinks, [(root / 'DevMyAddon').resolve(strict=False)])
+            self.assertEqual(len(m.warnings), 1)
+            self.assertIn('curse:typo-addon', m.warnings[0])
 
             # Higher layer can cancel an earlier override with `= true`
             reenable = root / 'reenable.toml'
-            reenable.write_text('[overrides]\n"curse:raiderio" = true\n', encoding='utf-8')
-            m_reenabled = load_manifests(
-                [base, local, reenable],
-                known_sources=SOURCES,
-                flavour=Flavour.VanillaClassic,
-            )
-            self.assertIn('curse:raiderio', [d.as_uri() for d in m_reenabled.defns])
+            reenable.write_text('[overrides]\n"curse:broken-addon" = true\n', encoding='utf-8')
+            m_reenabled = load_manifests([base, local, reenable], known_sources=SOURCES)
+            self.assertIn('curse:broken-addon', [d.as_uri() for d in m_reenabled.defns])
 
-    def test_load_manifest_rejects_duplicate_flavour_aliases_and_unknown_flavour(self):
+    def test_load_manifest_rejects_flavours_and_profiles_sections(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / 'addons.toml'
-            p.write_text(
-                '[flavours.retail]\naddons = []\n[flavours.mainline]\naddons = []\n',
-                encoding='utf-8',
-            )
+            p.write_text('[flavours.mainline]\naddons = []\n', encoding='utf-8')
             with self.assertRaises(click.ClickException):
-                load_manifests([p], known_sources=SOURCES, flavour=Flavour.Mainline)
+                load_manifests([p], known_sources=SOURCES)
 
-            p.write_text('[flavours.not_a_flavour]\naddons = []\n', encoding='utf-8')
+            p.write_text('[profiles.ptr]\naddons = []\n', encoding='utf-8')
             with self.assertRaises(click.ClickException):
-                load_manifests([p], known_sources=SOURCES, flavour=Flavour.Mainline)
+                load_manifests([p], known_sources=SOURCES)
 
     def test_resolve_default_manifest_paths_order(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -234,26 +208,26 @@ class TestManifestLoadingAndOverrides(unittest.TestCase):
             profile_dir = plugin_dir / 'profiles' / '__default__'
             profile_dir.mkdir(parents=True)
 
+            # Global manifests are ignored; manifests belong to the profile.
+            (plugin_dir / 'addons.toml').write_text('', encoding='utf-8')
+            (plugin_dir / 'addons.local.toml').write_text('', encoding='utf-8')
+
             with self.assertRaises(click.ClickException):
                 resolve_default_manifest_paths(plugin_dir, '__default__')
 
-            g_base = plugin_dir / 'addons.toml'
-            g_local = plugin_dir / 'addons.local.toml'
             p_base = profile_dir / 'addons.toml'
             p_local = profile_dir / 'addons.local.toml'
 
-            g_base.write_text('', encoding='utf-8')
             p_local.write_text('', encoding='utf-8')
             self.assertEqual(
                 resolve_default_manifest_paths(plugin_dir, '__default__'),
-                [g_base, p_local],
+                [p_local],
             )
 
-            g_local.write_text('', encoding='utf-8')
             p_base.write_text('', encoding='utf-8')
             self.assertEqual(
                 resolve_default_manifest_paths(plugin_dir, '__default__'),
-                [g_base, g_local, p_base, p_local],
+                [p_base, p_local],
             )
 
 

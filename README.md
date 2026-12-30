@@ -1,13 +1,12 @@
 # instawow-sync
 
-[Instawow](https://github.com/layday/instawow) plugin for declarative add-on management from layered TOML manifests.
+[Instawow](https://github.com/layday/instawow) plugin for declarative add-on management from per-profile TOML manifests.
 
 ## Manifest format
 
-`addons` is always a purely additive list of add-on URIs (or `{ symlink = "..." }` local directories). `[overrides]` replaces or disables base add-ons from earlier layers. Both are supported at top-level, `[flavours.<flavour>]`, and `[profiles.<profile>]`:
+Each profile owns its own manifest. `addons` is a purely additive list of add-on URIs (or `{ symlink = "..." }` local directories). `[overrides]` replaces or disables add-ons from an earlier manifest file:
 
 ```toml
-# Installed for all profiles / flavours
 addons = [
   "curse:details",
   "curse:fishingbuddy#any_release_type",
@@ -16,41 +15,22 @@ addons = [
   # relative paths resolve against the directory containing this manifest)
   { symlink = "~/dev/MyAddon" },
 ]
-
-# Optional flavour-specific add-ons or overrides
-# Valid flavours: "retail" / "mainline", "vanilla_classic", "tbc_classic", "mists_classic", ...
-[flavours.retail]
-addons = [
-  "curse:angry-keystones",
-  "curse:raiderio",
-]
-
-[flavours.vanilla_classic.overrides]
-"curse:raiderio" = false
-
-# Optional profile-specific additions or overrides
-[profiles.ptr.overrides]
-"curse:details" = "curse:details#any_flavour"
 ```
 
 ## Layering & local overrides
 
-When `-f` / `--file` is not specified, `instawow plugins sync` merges all existing manifests under `instawow`'s plugin config directory (`~/.config/instawow/plugins/instawow_sync/`) in specificity order:
+When `-f` / `--file` is not specified, `instawow plugins sync` merges any existing manifests for the active profile under `instawow`'s plugin config directory (`~/.config/instawow/plugins/instawow_sync/profiles/<profile>/`) in order:
 
-1. `~/.config/instawow/plugins/instawow_sync/addons.toml`
-2. `~/.config/instawow/plugins/instawow_sync/addons.local.toml`
-3. `~/.config/instawow/plugins/instawow_sync/profiles/<profile>/addons.toml`
-4. `~/.config/instawow/plugins/instawow_sync/profiles/<profile>/addons.local.toml`
+1. `~/.config/instawow/plugins/instawow_sync/profiles/<profile>/addons.toml`
+2. `~/.config/instawow/plugins/instawow_sync/profiles/<profile>/addons.local.toml`
 
-Within each file, specificity is top-level → `[flavours.<active>]` → `[profiles.<active>]`.
-
-* `addons` lists across active layers are unioned (conflicting duplicate strategies in the same section error; higher-specificity layers override strategies).
-* `[overrides]` tables merge as a map by specificity, then apply once to the merged `addons` set:
+* `addons` lists across files are unioned (conflicting duplicate strategies in the same file error; later files override strategies).
+* `[overrides]` tables merge as a map in file order, then apply once to the merged `addons` set:
   * `"curse:foo" = { symlink = "~/dev/Foo" }` — replace with a local symlink
   * `"curse:foo" = "github:org/foo"` or `"curse:foo#any_flavour"` — replace URI or strategy
   * `"curse:foo" = false` — disable
-  * `"curse:foo" = true` — cancel an earlier layer's override and keep the base add-on
-* Override keys must not include `#strategy` fragments; duplicate keys or overriding an add-on in the same section error; an override key not present in `addons` emits a warning.
+  * `"curse:foo" = true` — cancel an earlier file's override and keep the base add-on
+* Override keys must not include `#strategy` fragments; duplicate keys or overriding an add-on in the same file error; an override key not present in `addons` emits a warning.
 
 This lets you keep a provisioned/read-only `addons.toml` (e.g. managed by Nix/Home Manager) and a writable `addons.local.toml` for machine-specific tweaks or local add-on development:
 
